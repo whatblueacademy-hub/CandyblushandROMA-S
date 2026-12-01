@@ -1,0 +1,12 @@
+{
+  "name": "candyblush-romas-ecommerce",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Candy Blush & Roma's Beauty - Ecommerce & Academy API (Vercel Serverless + Supabase PostgreSQL)",
+  "engines": {
+    "node": ">=18.x"
+  },
+  "dependencies": {
+    "pg": "8.13.1"
+  }
+}

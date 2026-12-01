@@ -1,0 +1,14 @@
+backups/
+private_docs/
+backend/
+scripts/
+server.ps1
+DESIGN.md
+assets/*.docx
+*.docx
+*.doc
+*.bak
+*.db
+*.ps1
+.env
+.env.*
