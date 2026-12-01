@@ -1,4 +1,4 @@
-﻿# backend/api.ps1 - REST API Router for Candy Blush & Roma's Beauty
+# backend/api.ps1 - REST API Router for Candy Blush & Roma's Beauty
 $backendDir = $PSScriptRoot
 if (-not $backendDir) { $backendDir = Join-Path $pwd.Path "backend" }
 . (Join-Path $backendDir "db.ps1")
@@ -189,6 +189,18 @@ function Handle-ApiRequest($context) {
             return
         }
 
+        # -------------------------------------------------------------
+        # PUBLIC: GET /api/bcv-rate (Active store BCV rate for frontend/cart/checkout)
+        # -------------------------------------------------------------
+        if ($method -eq "GET" -and $rawPath -eq "/api/bcv-rate") {
+            $activeBcv = Get-ActiveBcvRate
+            Send-JsonResponse $context 200 @{
+                success = $true
+                bcv     = $activeBcv
+            }
+            return
+        }
+
         # =============================================================
         # PROTECTED ADMIN ENDPOINTS (Require valid session)
         # =============================================================
@@ -196,6 +208,84 @@ function Handle-ApiRequest($context) {
         $session = Validate-Session $token
         if (-not $session) {
             Send-JsonResponse $context 401 @{ error = "Acceso no autorizado. Debe iniciar sesión en el panel." }
+            return
+        }
+
+        # -------------------------------------------------------------
+        # ADMIN: GET /api/admin/bcv (Active store rate)
+        # -------------------------------------------------------------
+        if ($method -eq "GET" -and $rawPath -eq "/api/admin/bcv") {
+            $activeBcv = Get-ActiveBcvRate
+            Send-JsonResponse $context 200 @{
+                success = $true
+                active  = $activeBcv
+            }
+            return
+        }
+
+        # -------------------------------------------------------------
+        # ADMIN: GET /api/admin/bcv/official (Query live https://www.bcv.org.ve/)
+        # -------------------------------------------------------------
+        if ($method -eq "GET" -and $rawPath -eq "/api/admin/bcv/official") {
+            $activeBcv = Get-ActiveBcvRate
+            $official = Fetch-OfficialBcvRate
+            if (-not $official.ok) {
+                Send-JsonResponse $context 502 @{
+                    success = $false
+                    error   = $official.error
+                    active  = $activeBcv
+                }
+                return
+            }
+            Send-JsonResponse $context 200 @{
+                success  = $true
+                active   = $activeBcv
+                official = $official
+            }
+            return
+        }
+
+        # -------------------------------------------------------------
+        # ADMIN: POST /api/admin/bcv/sync (1-click update to active store rate)
+        # -------------------------------------------------------------
+        if ($method -eq "POST" -and $rawPath -eq "/api/admin/bcv/sync") {
+            $body = Get-RequestBodyJson $context
+            $rateToApply = 0.0
+            $rawToApply = ""
+            $dateToApply = ""
+            $dateIsoToApply = ""
+
+            if ($body -and $body.rate -and -not $body.fetchLive) {
+                [double]$candidate = 0
+                if ([double]::TryParse([string]$body.rate, [System.Globalization.NumberStyles]::Float, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$candidate) -and $candidate -gt 0) {
+                    $rateToApply = $candidate
+                    $rawToApply = [string]$body.rateRaw
+                    $dateToApply = [string]$body.valueDate
+                    $dateIsoToApply = [string]$body.valueDateIso
+                }
+            }
+
+            if ($rateToApply -le 0) {
+                $official = Fetch-OfficialBcvRate
+                if (-not $official.ok) {
+                    Send-JsonResponse $context 502 @{
+                        success = $false
+                        error   = $official.error
+                    }
+                    return
+                }
+                $rateToApply = [double]$official.rate
+                $rawToApply = [string]$official.rateRaw
+                $dateToApply = [string]$official.valueDate
+                $dateIsoToApply = [string]$official.valueDateIso
+            }
+
+            $saved = Set-ActiveBcvRate $rateToApply $rawToApply $dateToApply $dateIsoToApply "bcv.org.ve" $session.email
+            Send-JsonResponse $context 200 @{
+                success = $true
+                active  = $saved
+                message = "Tasa BCV actualizada en la web principal, carrito y checkout."
+            }
             return
         }
 

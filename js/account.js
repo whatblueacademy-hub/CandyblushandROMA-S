@@ -271,11 +271,21 @@
             </div>
             <div class="form-group">
               <label class="form-label" for="regPassword">Contraseña (mín. 8 caracteres) *</label>
-              <input class="form-input" id="regPassword" type="password" required minlength="8" autocomplete="new-password" placeholder="Mínimo 8 caracteres" />
+              <div class="password-input-wrap">
+                <input class="form-input password-input-wrap__input" id="regPassword" type="password" required minlength="8" autocomplete="new-password" placeholder="Mínimo 8 caracteres" />
+                <button type="button" class="password-toggle-btn" data-toggle-password="regPassword" aria-label="Mostrar contraseña" aria-pressed="false" title="Mostrar contraseña">
+                  ${EYE_CLOSED_SVG}
+                </button>
+              </div>
             </div>
             <div class="form-group">
               <label class="form-label" for="regConfirmPassword">Confirmar contraseña *</label>
-              <input class="form-input" id="regConfirmPassword" type="password" required minlength="8" autocomplete="new-password" placeholder="Repite tu contraseña" />
+              <div class="password-input-wrap">
+                <input class="form-input password-input-wrap__input" id="regConfirmPassword" type="password" required minlength="8" autocomplete="new-password" placeholder="Repite tu contraseña" />
+                <button type="button" class="password-toggle-btn" data-toggle-password="regConfirmPassword" aria-label="Mostrar contraseña" aria-pressed="false" title="Mostrar contraseña">
+                  ${EYE_CLOSED_SVG}
+                </button>
+              </div>
             </div>
           </div>
           <button type="submit" class="btn btn-primary btn-block" id="userRegisterSubmitBtn">Crear mi cuenta única →</button>

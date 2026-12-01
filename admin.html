@@ -583,6 +583,88 @@
       background: #FFFFFF;
     }
 
+    /* BCV Live Control Card */
+    .bcv-control-card {
+      background: linear-gradient(135deg, #FFFFFF 0%, #FFF7FA 100%);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-md);
+      padding: 16px 20px;
+      margin-bottom: 18px;
+      box-shadow: var(--shadow-sm);
+      display: grid;
+      grid-template-columns: 1fr 1.15fr auto;
+      gap: 18px;
+      align-items: center;
+    }
+
+    .bcv-col__label {
+      font-size: 11px;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--ink-secondary);
+      margin-bottom: 4px;
+    }
+
+    .bcv-col__value {
+      font-size: 22px;
+      font-weight: 800;
+      color: var(--ink-primary);
+      line-height: 1.2;
+    }
+
+    .bcv-col__meta {
+      font-size: 12px;
+      color: var(--ink-secondary);
+      margin-top: 4px;
+      line-height: 1.4;
+    }
+
+    .bcv-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 3px 9px;
+      border-radius: var(--radius-pill);
+      font-size: 11px;
+      font-weight: 800;
+      margin-left: 8px;
+      vertical-align: middle;
+    }
+
+    .bcv-badge--ok {
+      background: var(--status-ok-bg);
+      color: var(--status-ok-ink);
+    }
+
+    .bcv-badge--update {
+      background: var(--status-verif-bg);
+      color: var(--status-verif-ink);
+    }
+
+    .bcv-badge--err {
+      background: #FEE2E2;
+      color: #B91C1C;
+    }
+
+    .bcv-actions {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      align-items: stretch;
+    }
+
+    @media (max-width: 920px) {
+      .bcv-control-card {
+        grid-template-columns: 1fr;
+        gap: 12px;
+      }
+      .bcv-actions {
+        flex-direction: row;
+        flex-wrap: wrap;
+      }
+    }
+
     /* Admin Module Tabs */
     .admin-tabs-bar {
       display: flex;
@@ -701,6 +783,31 @@
 
     <!-- Main Container -->
     <main class="admin-container">
+      <!-- BCV Official Rate 1-Click Sync Panel -->
+      <section class="bcv-control-card" id="bcvControlCard" aria-label="Control de Tasa Oficial del Dólar BCV">
+        <div>
+          <div class="bcv-col__label">Tasa BCV activa en tu web y carrito</div>
+          <div class="bcv-col__value" id="bcvActiveRate">Cargando...</div>
+          <div class="bcv-col__meta" id="bcvActiveMeta">Sincronizando con servidor local...</div>
+        </div>
+        <div>
+          <div class="bcv-col__label">
+            Tasa oficial en bcv.org.ve
+            <span class="bcv-badge bcv-badge--ok" id="bcvDiffBadge" style="display:none;"></span>
+          </div>
+          <div class="bcv-col__value" id="bcvOfficialRate" style="color:var(--romas-primary);">Consultando BCV...</div>
+          <div class="bcv-col__meta" id="bcvOfficialDate">Fuente directa: <a href="https://www.bcv.org.ve/" target="_blank" rel="noopener" style="color:var(--candy-primary); font-weight:700;">bcv.org.ve</a></div>
+        </div>
+        <div class="bcv-actions">
+          <button type="button" class="btn btn-primary btn-sm" id="applyBcvBtn" onclick="applyOfficialBcvToStore()">
+            ⚡ Actualizar en la web (1 clic)
+          </button>
+          <button type="button" class="btn btn-secondary btn-sm" id="fetchBcvBtn" onclick="fetchOfficialBcvPreview()">
+            🔄 Consultar BCV oficial
+          </button>
+        </div>
+      </section>
+
       <!-- Independent Section Tabs -->
       <nav class="admin-tabs-bar" aria-label="Módulos administrativos">
         <button type="button" class="admin-tab-btn is-active" data-admin-tab="orders">🛍️ Pedidos Tienda</button>
@@ -1085,6 +1192,7 @@
           document.getElementById("userTagDisplay").textContent = `👤 ${data.admin.email}`;
           showDashboardView();
           loadOrders();
+          loadBcvStatus(true);
         } else {
           AUTH_TOKEN = "";
           localStorage.removeItem("cb_admin_token");
@@ -1132,6 +1240,7 @@
           document.getElementById("userTagDisplay").textContent = `👤 ${data.email}`;
           showDashboardView();
           loadOrders();
+          loadBcvStatus(true);
           showToast("¡Bienvenido al Panel de Pedidos!");
         } else {
           alertEl.textContent = data.error || "Credenciales incorrectas.";
@@ -1812,6 +1921,161 @@
         document.getElementById("resetCodeModal").classList.add("is-active");
       } catch (err) {
         alert("Error de conexión al generar el código.");
+      }
+    }
+
+    // ============================================================
+    // BCV OFFICIAL RATE SYNC (1-CLICK ADMIN -> STORE + CART)
+    // ============================================================
+    let activeBcvState = null;
+    let officialBcvPreview = null;
+
+    function formatBcvDisplay(rate) {
+      const n = Number(rate || 0);
+      return "Bs. " + n.toLocaleString("es-VE", { minimumFractionDigits: 2, maximumFractionDigits: 4 }) + " / USD";
+    }
+
+    function renderBcvControlCard(errMsg = "") {
+      const activeEl = document.getElementById("bcvActiveRate");
+      const activeMetaEl = document.getElementById("bcvActiveMeta");
+      const offEl = document.getElementById("bcvOfficialRate");
+      const offDateEl = document.getElementById("bcvOfficialDate");
+      const badgeEl = document.getElementById("bcvDiffBadge");
+
+      if (activeBcvState && Number(activeBcvState.rate) > 0) {
+        activeEl.textContent = formatBcvDisplay(activeBcvState.rate);
+        const sampleBs = (10 * Number(activeBcvState.rate)).toLocaleString("es-VE", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        const metaParts = [
+          `Ej. $10.00 = Bs. ${sampleBs}`,
+          activeBcvState.valueDate ? `Fecha Valor: ${activeBcvState.valueDate}` : null,
+          activeBcvState.updatedAt ? `Act: ${activeBcvState.updatedAt}` : null
+        ].filter(Boolean);
+        activeMetaEl.textContent = metaParts.join(" · ");
+      }
+
+      if (errMsg) {
+        offEl.textContent = "Sin conexión al BCV";
+        offDateEl.innerHTML = `<span style="color:#B91C1C;">${escapeHtml(errMsg)}</span>`;
+        badgeEl.className = "bcv-badge bcv-badge--err";
+        badgeEl.textContent = "Reintentar";
+        badgeEl.style.display = "inline-flex";
+        return;
+      }
+
+      if (officialBcvPreview && Number(officialBcvPreview.rate) > 0) {
+        offEl.textContent = formatBcvDisplay(officialBcvPreview.rate);
+        const sampleOff = (10 * Number(officialBcvPreview.rate)).toLocaleString("es-VE", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        offDateEl.innerHTML = `${officialBcvPreview.valueDate ? `Fecha Valor: <strong>${escapeHtml(officialBcvPreview.valueDate)}</strong> · ` : ""}Ej. $10.00 = Bs. ${sampleOff} · <a href="https://www.bcv.org.ve/" target="_blank" rel="noopener" style="color:var(--candy-primary); font-weight:700;">bcv.org.ve</a>`;
+
+        const activeVal = Number(activeBcvState?.rate || 0);
+        const officialVal = Number(officialBcvPreview.rate || 0);
+        if (Math.abs(activeVal - officialVal) < 0.0001) {
+          badgeEl.className = "bcv-badge bcv-badge--ok";
+          badgeEl.textContent = "✓ Al día con el BCV";
+        } else {
+          badgeEl.className = "bcv-badge bcv-badge--update";
+          badgeEl.textContent = "Nueva tasa disponible";
+        }
+        badgeEl.style.display = "inline-flex";
+      }
+    }
+
+    async function loadBcvStatus(fetchOfficial = true) {
+      if (!AUTH_TOKEN) return;
+      try {
+        const res = await fetch("/api/admin/bcv", {
+          headers: { "Authorization": `Bearer ${AUTH_TOKEN}` }
+        });
+        const data = await res.json();
+        if (res.ok && data.success) {
+          activeBcvState = data.active;
+          renderBcvControlCard();
+        }
+      } catch (e) {}
+
+      if (fetchOfficial) {
+        await fetchOfficialBcvPreview(true);
+      }
+    }
+
+    async function fetchOfficialBcvPreview(silent = false) {
+      const btn = document.getElementById("fetchBcvBtn");
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = "Consultando bcv.org.ve...";
+      }
+      try {
+        const res = await fetch("/api/admin/bcv/official", {
+          headers: { "Authorization": `Bearer ${AUTH_TOKEN}` }
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) {
+          renderBcvControlCard(data.error || "No se pudo consultar bcv.org.ve.");
+          if (!silent) showToast(data.error || "Error consultando BCV");
+          return;
+        }
+        activeBcvState = data.active || activeBcvState;
+        officialBcvPreview = data.official;
+        renderBcvControlCard();
+        if (!silent) showToast(`BCV oficial consultado: Bs. ${Number(officialBcvPreview.rate).toFixed(4)}`);
+      } catch (err) {
+        renderBcvControlCard("Error de red consultando el BCV.");
+        if (!silent) showToast("Error de conexión al consultar BCV");
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = "🔄 Consultar BCV oficial";
+        }
+      }
+    }
+
+    async function applyOfficialBcvToStore() {
+      const btn = document.getElementById("applyBcvBtn");
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = "Actualizando web y carrito...";
+      }
+      try {
+        const payload = officialBcvPreview && Number(officialBcvPreview.rate) > 0
+          ? {
+              rate: officialBcvPreview.rate,
+              rateRaw: officialBcvPreview.rateRaw,
+              valueDate: officialBcvPreview.valueDate,
+              valueDateIso: officialBcvPreview.valueDateIso
+            }
+          : { fetchLive: true };
+
+        const res = await fetch("/api/admin/bcv/sync", {
+          method: "POST",
+          headers: {
+            "Authorization": `Bearer ${AUTH_TOKEN}`,
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) {
+          showToast(data.error || "No se pudo actualizar la tasa.");
+          return;
+        }
+        activeBcvState = data.active;
+        if (!officialBcvPreview || Math.abs(Number(officialBcvPreview.rate) - Number(activeBcvState.rate)) > 0.0001) {
+          officialBcvPreview = {
+            rate: activeBcvState.rate,
+            rateRaw: activeBcvState.rateRaw,
+            valueDate: activeBcvState.valueDate,
+            valueDateIso: activeBcvState.valueDateIso
+          };
+        }
+        renderBcvControlCard();
+        showToast(`✓ Tasa BCV actualizada a Bs. ${Number(activeBcvState.rate).toFixed(2)} en web y carrito`);
+      } catch (err) {
+        showToast("Error de conexión al actualizar la tasa BCV.");
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = "⚡ Actualizar en la web (1 clic)";
+        }
       }
     }
 

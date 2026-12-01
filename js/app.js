@@ -15,6 +15,8 @@
     couponApplied: false,
     bundleIndex: 0,
     reviewPage: 0, // 0..1 (muestra 3 por página desktop, contador 01 / 06)
+    activeProductId: null,
+    lastBcvSyncAt: 0,
     filters: {
       skincare: "Todos",
       skincareStep: "Todos",
@@ -92,6 +94,74 @@
   function formatBs(usd) {
     const bs = Number(usd) * DATA.bcvRate;
     return "Bs. " + bs.toLocaleString("es-VE", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+
+  function updateStaticBcvBadges() {
+    const rateNum = Number(DATA.bcvRate || 0);
+    if (rateNum <= 0) return;
+
+    const formattedRate = "Bs. " + rateNum.toLocaleString("es-VE", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const headerValEl = document.getElementById("headerBcvRateValue");
+    if (headerValEl) {
+      headerValEl.textContent = formattedRate;
+    }
+
+    const headerPillEl = document.getElementById("headerBcvPill");
+    if (headerPillEl) {
+      const exactStr = rateNum.toLocaleString("es-VE", { minimumFractionDigits: 2, maximumFractionDigits: 4 });
+      const dateNote = DATA.bcvMeta?.valueDate ? ` · Fecha Valor: ${DATA.bcvMeta.valueDate}` : "";
+      headerPillEl.title = `Tasa oficial BCV: Bs. ${exactStr} / USD${dateNote}`;
+    }
+
+    document.querySelectorAll(".promo-marquee__rate").forEach((el) => {
+      el.textContent = `${formattedRate} / USD (BCV)`;
+    });
+  }
+
+  function refreshAllPricesForBcvRate() {
+    updateStaticBcvBadges();
+    renderSelectedWorks();
+    renderBundleCarousel();
+    renderCollections();
+    renderCandySections();
+    renderCart();
+    const productModal = document.getElementById("productModal");
+    if (productModal?.classList.contains("is-open") && state.activeProductId) {
+      openProductModal(state.activeProductId);
+    }
+    const checkoutModal = document.getElementById("checkoutModal");
+    if (checkoutModal?.classList.contains("is-open")) {
+      if (!state.checkout.confirmedOrder) {
+        captureCheckoutForm();
+      }
+      renderCheckoutModal();
+    }
+  }
+
+  async function syncBcvRateFromServer(force = false) {
+    if (typeof fetch !== "function" || window.location.protocol === "file:") return DATA.bcvRate;
+    const now = Date.now();
+    if (!force && now - state.lastBcvSyncAt < 8000) return DATA.bcvRate;
+    state.lastBcvSyncAt = now;
+
+    try {
+      const res = await fetch("/api/bcv-rate", { cache: "no-store" });
+      if (!res.ok) return DATA.bcvRate;
+      const data = await res.json();
+      if (data?.success && data.bcv && Number(data.bcv.rate) > 0) {
+        const nextRate = Number(data.bcv.rate);
+        const prevDate = DATA.bcvMeta?.valueDate || "";
+        const nextDate = data.bcv.valueDate || "";
+        DATA.bcvMeta = data.bcv;
+        if (Math.abs(nextRate - Number(DATA.bcvRate)) > 0.00001 || prevDate !== nextDate) {
+          DATA.bcvRate = nextRate;
+          refreshAllPricesForBcvRate();
+        } else {
+          updateStaticBcvBadges();
+        }
+      }
+    } catch (_) {}
+    return DATA.bcvRate;
   }
 
   function escapeHtml(str) {
@@ -1283,6 +1353,7 @@
   function openProductModal(id) {
     const item = getItemById(id);
     if (!item) return;
+    state.activeProductId = id;
 
     const modal = document.getElementById("productModal");
     const content = document.getElementById("productModalBody");
@@ -1571,7 +1642,7 @@
           <span>${formatUSD(totals.totalAfterDiscount)}</span>
         </div>
         <div style="display:flex; justify-content:space-between; font-size:12px; color:var(--ink-secondary);">
-          <span>Ref. Pago Móvil (Tasa BCV ${DATA.bcvRate.toFixed(2)})</span>
+          <span>Ref. Pago Móvil (Tasa BCV ${DATA.bcvRate.toFixed(2)}${DATA.bcvMeta?.valueDate ? ` · ${escapeHtml(DATA.bcvMeta.valueDate)}` : ""})</span>
           <strong>${formatBs(totals.totalAfterDiscount)}</strong>
         </div>
       </div>
@@ -1586,6 +1657,7 @@
     document.getElementById("cartBackdrop").classList.add("is-open");
     document.getElementById("cartDrawer").classList.add("is-open");
     document.body.style.overflow = "hidden";
+    syncBcvRateFromServer(true);
   }
 
   function closeCartDrawer() {
@@ -1763,7 +1835,7 @@
             <span style="font-size:14px; font-weight:800; text-transform:uppercase;">Total de la compra:</span>
             <div style="text-align:right;">
               <span style="font-size:22px; font-weight:800; color:var(--brand-primary);">${formatUSD(ord.totalUsd)}</span>
-              <div style="font-size:12px; color:var(--ink-secondary); font-weight:600;">Ref. BCV: ${formatBs(ord.totalUsd)}</div>
+              <div style="font-size:12px; color:var(--ink-secondary); font-weight:600;">Ref. BCV${ord.bcvRate ? ` (${Number(ord.bcvRate).toFixed(2)})` : ""}: ${ord.totalBs ? "Bs. " + Number(ord.totalBs).toLocaleString("es-VE", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : formatBs(ord.totalUsd)}</div>
             </div>
           </div>
           ${
@@ -1981,7 +2053,7 @@
     if (pm === "pagomovil") {
       paymentDetailsHtml = `
         <div class="info-box info-box--blush" style="margin-bottom:14px;">
-          <strong>Datos para Pago Móvil (Bs. a tasa BCV ${DATA.bcvRate.toFixed(2)}):</strong><br/>
+          <strong>Datos para Pago Móvil (Bs. a tasa BCV ${DATA.bcvRate.toFixed(2)}${DATA.bcvMeta?.valueDate ? ` · ${escapeHtml(DATA.bcvMeta.valueDate)}` : ""}):</strong><br/>
           Banco: <strong>Banesco (0134)</strong> · RIF: <strong>J-50192834-1</strong> · Teléfono: <strong>0412-5550198</strong><br/>
           Monto exacto a transferir: <strong style="color:var(--brand-primary); font-size:15px;">${formatBs(grandTotal)}</strong>
         </div>
@@ -2180,6 +2252,7 @@
   }
 
   function closeAllModals() {
+    state.activeProductId = null;
     document.getElementById("modalBackdrop").classList.remove("is-open");
     document.querySelectorAll(".modal.is-open").forEach((m) => m.classList.remove("is-open"));
     document.body.style.overflow = "";
@@ -2436,6 +2509,7 @@
         state.checkout.paymentProofError = "";
         renderCheckoutModal();
         openModal("checkoutModal");
+        syncBcvRateFromServer(true);
         return;
       }
 
@@ -2813,6 +2887,11 @@
       setBrand(getBrandFromLocation(), false, false);
     });
 
+    // Sync latest BCV rate when returning to tab
+    window.addEventListener("focus", () => {
+      syncBcvRateFromServer(false);
+    });
+
     // Escape key closes modals/drawer
     document.addEventListener("keydown", (e) => {
       if (e.key === "Escape") {
@@ -2832,6 +2911,8 @@
     renderReviews();
     renderCandySections();
     renderCart();
+    updateStaticBcvBadges();
+    syncBcvRateFromServer(true);
     const initialBrand = getBrandFromLocation();
     setBrand(initialBrand, false, false);
     if (window.location.hash) {
@@ -2850,6 +2931,7 @@
     escapeHtml,
     formatUSD,
     formatBs,
+    syncBcvRate: syncBcvRateFromServer,
     getBrand: () => state.brand,
     setBrand,
     addToCart,

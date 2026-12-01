@@ -1,4 +1,4 @@
-﻿# backend/db.ps1 - SQLite Database Layer for Candy Blush & Roma's Beauty
+# backend/db.ps1 - SQLite Database Layer for Candy Blush & Roma's Beauty
 $baseDir = Split-Path -Parent $PSScriptRoot
 if (-not $baseDir) { $baseDir = $pwd.Path }
 $binDir = Join-Path $baseDir "backend\bin"
@@ -122,9 +122,35 @@ CREATE INDEX IF NOT EXISTS idx_orders_number ON orders(order_number);
 CREATE INDEX IF NOT EXISTS idx_orders_store ON orders(store);
 CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status);
 CREATE INDEX IF NOT EXISTS idx_orders_created ON orders(created_at);
+
+CREATE TABLE IF NOT EXISTS site_settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    updated_by TEXT
+);
 "@
         $cmd.ExecuteNonQuery() | Out-Null
         $cmd.Dispose()
+
+        $seedNow = (Get-Date).ToString("yyyy-MM-dd HH:mm:ss")
+        $defaults = @(
+            @("bcv_rate", "46.50"),
+            @("bcv_rate_raw", "46,50"),
+            @("bcv_value_date", ""),
+            @("bcv_value_date_iso", ""),
+            @("bcv_source", "initial")
+        )
+        foreach ($pair in $defaults) {
+            $sCmd = $conn.CreateCommand()
+            $sCmd.CommandText = "INSERT OR IGNORE INTO site_settings (key, value, updated_at, updated_by) VALUES (@k, @v, @u, @by)"
+            $sCmd.Parameters.AddWithValue("@k", $pair[0]) | Out-Null
+            $sCmd.Parameters.AddWithValue("@v", $pair[1]) | Out-Null
+            $sCmd.Parameters.AddWithValue("@u", $seedNow) | Out-Null
+            $sCmd.Parameters.AddWithValue("@by", "system") | Out-Null
+            $sCmd.ExecuteNonQuery() | Out-Null
+            $sCmd.Dispose()
+        }
 
         # Safe migration for existing SQLite databases: add payment_proof column if missing
         $migCmd = $conn.CreateCommand()
@@ -247,7 +273,14 @@ function Create-Order($data, $userId = $null) {
         }
 
         $now = (Get-Date).ToString("yyyy-MM-dd HH:mm:ss")
-        $bcvRate = if ($data.bcvRate) { [double]$data.bcvRate } else { 46.50 }
+        $activeBcv = Get-ActiveBcvRate
+        $bcvRate = if ($activeBcv -and [double]$activeBcv.rate -gt 0) {
+            [double]$activeBcv.rate
+        } elseif ($data.bcvRate) {
+            [double]$data.bcvRate
+        } else {
+            46.50
+        }
         $totalUsd = [double]$data.totalUsd
         $totalBs = [Math]::Round(($totalUsd * $bcvRate), 2)
 
@@ -343,6 +376,7 @@ INSERT INTO order_items (
             paymentProof = $proofFile
             totalUsd = $totalUsd
             totalBs = $totalBs
+            bcvRate = $bcvRate
             createdAt = $now
         }
     } catch {
@@ -741,6 +775,164 @@ function Revoke-Session($token) {
     } finally {
         $conn.Close()
         $conn.Dispose()
+    }
+}
+
+function Get-ActiveBcvRate {
+    $conn = Get-DbConnection
+    try {
+        $map = @{}
+        $latestUpdatedAt = ""
+        $latestUpdatedBy = ""
+        $cmd = $conn.CreateCommand()
+        $cmd.CommandText = "SELECT key, value, updated_at, updated_by FROM site_settings WHERE key LIKE 'bcv_%'"
+        $reader = $cmd.ExecuteReader()
+        while ($reader.Read()) {
+            $k = [string]$reader["key"]
+            $map[$k] = [string]$reader["value"]
+            if ($k -eq "bcv_rate") {
+                $latestUpdatedAt = [string]$reader["updated_at"]
+                $latestUpdatedBy = if ($reader["updated_by"] -is [DBNull]) { "" } else { [string]$reader["updated_by"] }
+            }
+        }
+        $reader.Close()
+        $cmd.Dispose()
+
+        $rateVal = 46.50
+        if ($map.ContainsKey("bcv_rate")) {
+            [double]$parsed = 0
+            if ([double]::TryParse($map["bcv_rate"], [System.Globalization.NumberStyles]::Float, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$parsed) -and $parsed -gt 0) {
+                $rateVal = [Math]::Round($parsed, 4)
+            }
+        }
+        $rateRaw = if ($map.ContainsKey("bcv_rate_raw") -and $map["bcv_rate_raw"]) { $map["bcv_rate_raw"] } else { $rateVal.ToString("0.0000", [System.Globalization.CultureInfo]::GetCultureInfo("es-VE")) }
+        $valueDate = if ($map.ContainsKey("bcv_value_date")) { $map["bcv_value_date"] } else { "" }
+        $valueDateIso = if ($map.ContainsKey("bcv_value_date_iso")) { $map["bcv_value_date_iso"] } else { "" }
+        $source = if ($map.ContainsKey("bcv_source") -and $map["bcv_source"]) { $map["bcv_source"] } else { "initial" }
+
+        return @{
+            rate         = $rateVal
+            rateRaw      = $rateRaw
+            valueDate    = $valueDate
+            valueDateIso = $valueDateIso
+            source       = $source
+            sourceUrl    = "https://www.bcv.org.ve/"
+            updatedAt    = $latestUpdatedAt
+            updatedBy    = $latestUpdatedBy
+        }
+    } finally {
+        $conn.Close()
+        $conn.Dispose()
+    }
+}
+
+function Set-ActiveBcvRate($rate, $rateRaw = "", $valueDate = "", $valueDateIso = "", $source = "bcv.org.ve", $updatedBy = "admin") {
+    $parsedRate = [Math]::Round([double]$rate, 4)
+    if ($parsedRate -le 0) {
+        throw "La tasa BCV debe ser mayor que cero."
+    }
+
+    $rateStr = $parsedRate.ToString("0.####", [System.Globalization.CultureInfo]::InvariantCulture)
+    $rawClean = if ([string]::IsNullOrWhiteSpace($rateRaw)) {
+        $parsedRate.ToString("0.0000", [System.Globalization.CultureInfo]::GetCultureInfo("es-VE"))
+    } else {
+        [string]$rateRaw.Trim()
+    }
+
+    $now = (Get-Date).ToString("yyyy-MM-dd HH:mm:ss")
+    $conn = Get-DbConnection
+    $trans = $conn.BeginTransaction()
+    try {
+        $entries = @(
+            @("bcv_rate", $rateStr),
+            @("bcv_rate_raw", $rawClean),
+            @("bcv_value_date", ([string]$valueDate).Trim()),
+            @("bcv_value_date_iso", ([string]$valueDateIso).Trim()),
+            @("bcv_source", ([string]$source).Trim())
+        )
+        foreach ($pair in $entries) {
+            $cmd = $conn.CreateCommand()
+            $cmd.Transaction = $trans
+            $cmd.CommandText = "INSERT OR REPLACE INTO site_settings (key, value, updated_at, updated_by) VALUES (@k, @v, @u, @by)"
+            $cmd.Parameters.AddWithValue("@k", $pair[0]) | Out-Null
+            $cmd.Parameters.AddWithValue("@v", $pair[1]) | Out-Null
+            $cmd.Parameters.AddWithValue("@u", $now) | Out-Null
+            $cmd.Parameters.AddWithValue("@by", ([string]$updatedBy)) | Out-Null
+            $cmd.ExecuteNonQuery() | Out-Null
+            $cmd.Dispose()
+        }
+        $trans.Commit()
+    } catch {
+        try { $trans.Rollback() } catch {}
+        throw $_
+    } finally {
+        $trans.Dispose()
+        $conn.Close()
+        $conn.Dispose()
+    }
+
+    return (Get-ActiveBcvRate)
+}
+
+function Fetch-OfficialBcvRate {
+    try {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        $resp = Invoke-WebRequest -Uri "https://www.bcv.org.ve/" -UseBasicParsing -TimeoutSec 15 -Headers @{
+            "User-Agent" = "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"
+            "Accept"     = "text/html,application/xhtml+xml"
+        }
+        $html = [string]$resp.Content
+        if ([string]::IsNullOrWhiteSpace($html)) {
+            return @{ ok = $false; error = "El portal del BCV devolvió una respuesta vacía." }
+        }
+
+        $mUsd = [regex]::Match($html, 'id="dolar"[\s\S]{0,900}?<strong[^>]*>\s*([0-9.,]+)\s*</strong>', 'IgnoreCase')
+        if (-not $mUsd.Success) {
+            return @{ ok = $false; error = "No se encontró el bloque oficial del dólar (USD) en bcv.org.ve." }
+        }
+
+        $rawStr = $mUsd.Groups[1].Value.Trim()
+        $normStr = if ($rawStr.Contains(",")) {
+            ($rawStr -replace '\.', '') -replace ',', '.'
+        } else {
+            $rawStr
+        }
+
+        [double]$parsedVal = 0
+        if (-not [double]::TryParse($normStr, [System.Globalization.NumberStyles]::Float, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$parsedVal) -or $parsedVal -le 0) {
+            return @{ ok = $false; error = "No se pudo interpretar el valor numérico del USD ($rawStr)." }
+        }
+
+        $rate = [Math]::Round($parsedVal, 4)
+
+        $valueDate = ""
+        $valueDateIso = ""
+        $mDate = [regex]::Match($html, 'Fecha\s*Valor:\s*<span[^>]*content="([^"]+)"[^>]*>([^<]+)<', 'IgnoreCase')
+        if ($mDate.Success) {
+            $valueDateIso = $mDate.Groups[1].Value.Trim()
+            $valueDate = ($mDate.Groups[2].Value -replace '\s+', ' ').Trim()
+        } else {
+            $mDateFallback = [regex]::Match($html, 'class="date-display-single"[^>]*>([^<]+)<', 'IgnoreCase')
+            if ($mDateFallback.Success) {
+                $valueDate = ($mDateFallback.Groups[1].Value -replace '\s+', ' ').Trim()
+            }
+        }
+
+        return @{
+            ok           = $true
+            rate         = $rate
+            rateRaw      = $rawStr
+            rateDisplay2 = $rate.ToString("0.00", [System.Globalization.CultureInfo]::InvariantCulture)
+            valueDate    = $valueDate
+            valueDateIso = $valueDateIso
+            sourceUrl    = "https://www.bcv.org.ve/"
+            fetchedAt    = (Get-Date).ToString("yyyy-MM-dd HH:mm:ss")
+        }
+    } catch {
+        return @{
+            ok    = $false
+            error = "Error conectando con bcv.org.ve: $($_.Exception.Message)"
+        }
     }
 }
 
