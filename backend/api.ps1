@@ -1,4 +1,4 @@
-# backend/api.ps1 - REST API Router for Candy Blush & Roma's Beauty
+﻿# backend/api.ps1 - REST API Router for Candy Blush & Roma's Beauty
 $backendDir = $PSScriptRoot
 if (-not $backendDir) { $backendDir = Join-Path $pwd.Path "backend" }
 . (Join-Path $backendDir "db.ps1")

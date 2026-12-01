@@ -1,4 +1,4 @@
-# backend/db.ps1 - SQLite Database Layer for Candy Blush & Roma's Beauty
+﻿# backend/db.ps1 - SQLite Database Layer for Candy Blush & Roma's Beauty
 $baseDir = Split-Path -Parent $PSScriptRoot
 if (-not $baseDir) { $baseDir = $pwd.Path }
 $binDir = Join-Path $baseDir "backend\bin"

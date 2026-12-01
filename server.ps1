@@ -1,4 +1,4 @@
-param(
+﻿param(
   [int]$Port = 4173,
   [string]$Root = $PSScriptRoot
 )
