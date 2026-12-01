@@ -1,0 +1,11 @@
+User-agent: *
+Allow: /
+Disallow: /admin
+Disallow: /admin/
+Disallow: /admin.html
+Disallow: /api/
+Disallow: /backend/
+Disallow: /private_docs/
+Disallow: /backups/
+
+Sitemap: https://candyblush.com.es/sitemap.xml
